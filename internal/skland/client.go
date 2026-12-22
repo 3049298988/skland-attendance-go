@@ -11,6 +11,8 @@ import (
 	"net/url"
 	"strconv"
 	"time"
+
+	"github.com/3049298988/skland-attendance-go/internal/netutil"
 )
 
 // 固定常量，与上游 skland-kit 一致。
@@ -38,7 +40,7 @@ func NewClient() (*Client, error) {
 		return nil, fmt.Errorf("获取设备指纹失败: %w", err)
 	}
 	return &Client{
-		http: &http.Client{Timeout: 30 * time.Second},
+		http: netutil.NewHTTPClient(30 * time.Second),
 		did:  did,
 	}, nil
 }

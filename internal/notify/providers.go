@@ -13,10 +13,12 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/3049298988/skland-attendance-go/internal/netutil"
 )
 
-// httpClient 全局 HTTP 客户端。
-var httpClient = &http.Client{Timeout: 30 * time.Second}
+// httpClient 全局 HTTP 客户端（使用自定义 DNS，兼容 Android 等受限环境）。
+var httpClient = netutil.NewHTTPClient(30 * time.Second)
 
 // postJSON 发送 JSON POST 请求并检查响应状态。
 func postJSON(endpoint string, headers map[string]string, body interface{}) error {

@@ -87,6 +87,7 @@ cp .env.example .env   # 编辑 .env 填入配置
 | `SKLAND_ANONYMOUS` | 隐藏角色名，设置任意值即开启 | 可选 |
 | `SKLAND_DATA_DIR` | 签到状态持久化目录，默认 `.data` | 可选 |
 | `DISABLE_KV` | 设置任意值即禁用持久化 | 可选 |
+| `SKLAND_DNS` | 自定义 DNS 服务器，逗号分隔，默认 `223.5.5.5,119.29.29.29`（用于 Android/MT 管理器等无 resolv.conf 环境） | 可选 |
 
 ### 1. 获取森空岛凭据
 
@@ -142,6 +143,9 @@ Windows 上双击 `.exe` 会打开一个窗口跑完就关。想看到结果，�
 
 **Q：配置文件存在哪？**
 向导会把配置存到当前目录的 `.env` 文件（纯文本，可随时编辑）。签到状态存在 `.data/` 目录。
+
+**Q：在 Android（MT 管理器 / Termux）里运行报 DNS 错误 `lookup xxx on [::1]:53: connection refused`？**
+这是 Android 没有 `/etc/resolv.conf` 导致的。本程序已内置 DNS 兜底（默认用 223.5.5.5），一般无需处理；若仍失败，可通过环境变量指定你的 DNS，例如 `SKLAND_DNS=223.5.5.5 ./skland-attendance`。若使用 fakeIP 的 TUN 代理，程序解析出的 fakeIP 会被代理正常接管。
 
 ## 免责声明
 

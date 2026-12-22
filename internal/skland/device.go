@@ -20,10 +20,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"net/http"
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/3049298988/skland-attendance-go/internal/netutil"
 )
 
 // 数美科技（SM）设备指纹配置，与官方 web 端保持一致。
@@ -279,7 +280,8 @@ func fetchDeviceID() (string, error) {
 		"os":           "web",
 	}
 	bb, _ := json.Marshal(body)
-	resp, err := http.Post(smDeviceURL, "application/json", bytes.NewReader(bb))
+	client := netutil.NewHTTPClient(30 * time.Second)
+	resp, err := client.Post(smDeviceURL, "application/json", bytes.NewReader(bb))
 	if err != nil {
 		return "", err
 	}
