@@ -1,7 +1,11 @@
 name: attendance
 
+# 每日自动签到。相比原 TypeScript 版本，这里直接编译并运行 Go 单文件程序，
+# 不再启动 nitro dev 服务、不再轮询 localhost，退出码干净，彻底规避了
+# 原 action 的“私有仓库超时 / 模块导出错误 / ELIFECYCLE exit 129”等问题。
 on:
   schedule:
+    # 每天 UTC 16:00（北京时间次日 00:00）执行
     - cron: '0 16 * * *'
   workflow_dispatch:
   workflow_call:
@@ -14,39 +18,25 @@ on:
         required: false
       SKLAND_MAX_RETRIES:
         required: false
-    inputs:
-      repository:
-        description: The repository to run the workflow on
-        default: enpitsuLin/skland-daily-attendance
-        required: false
-        type: string
 
 jobs:
   attendance:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
-        with:
-          repository: ${{ inputs.repository || github.repository }}
+        uses: actions/checkout@v4
 
-      - name: Install pnpm
-        uses: pnpm/action-setup@v4
+      - name: Setup Go
+        uses: actions/setup-go@v5
         with:
-          run_install: false
+          go-version: '1.23'
+          cache: true
 
-      - name: Install Node.js
-        uses: actions/setup-node@v6
-        with:
-          node-version: 24.13.0
-          cache: pnpm
-          cache-dependency-path: '**/pnpm-lock.yaml'
-
-      - name: Install dependencies
-        run: pnpm install
+      - name: Build
+        run: go build -trimpath -ldflags "-s -w" -o skland-attendance ./cmd/skland-attendance
 
       - name: Run daily attendance
-        run: pnpm action
+        run: ./skland-attendance
         env:
           SKLAND_TOKENS: ${{ secrets.SKLAND_TOKENS }}
           SKLAND_NOTIFICATION_URLS: ${{ secrets.SKLAND_NOTIFICATION_URLS }}

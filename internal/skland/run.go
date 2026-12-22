@@ -1,0 +1,171 @@
+package skland
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+)
+
+// Store 抽象签到状态持久化，用于记录某账号某天是否已签到成功。
+type Store interface {
+	// Has 判断 key 是否存在。
+	Has(key string) (bool, error)
+	// Set 写入 key。
+	Set(key string) error
+}
+
+// generateAttendanceKey 生成签到状态 key：token 的 SHA256 + 上海时区日期。
+func generateAttendanceKey(token string) string {
+	sum := sha256.Sum256([]byte(token))
+	return fmt.Sprintf("attendance:%s:%s", hex.EncodeToString(sum[:]), todayShanghai())
+}
+
+// RunOptions 汇总一次签到运行所需的参数。
+type RunOptions struct {
+	Tokens     []string
+	MaxRetries int
+	Anonymous  bool
+	Store      Store // 可为 nil，表示不持久化
+	Logger     Logger
+}
+
+// Run 执行完整的签到流程，返回汇总结果。
+func Run(opts RunOptions) RunResult {
+	logger := opts.Logger
+	result := RunResult{
+		CharactersByGame: make(map[int]*GameStats),
+	}
+	result.Accounts.Total = len(opts.Tokens)
+
+	if len(opts.Tokens) == 0 {
+		logger.Log("未配置任何账号，跳过签到任务")
+		return result
+	}
+
+	logger.Notify("## 森空岛每日签到")
+
+	for i, token := range opts.Tokens {
+		accountNumber := i + 1
+		if err := processAccount(token, accountNumber, len(opts.Tokens), opts, &result); err != nil {
+			logger.Notify(fmt.Sprintf("\n--- 账号 %d/%d ---", accountNumber, len(opts.Tokens)))
+			logger.InfoError(fmt.Sprintf("处理失败: %v", err))
+			result.HasFailed = true
+			result.Accounts.Failed++
+			result.Accounts.FailedIndexes = append(result.Accounts.FailedIndexes, accountNumber)
+		}
+	}
+
+	printSummary(logger, &result)
+	return result
+}
+
+// processAccount 处理单个账号的签到。
+func processAccount(token string, accountNumber, totalAccounts int, opts RunOptions, result *RunResult) error {
+	logger := opts.Logger
+
+	// 检查今天是否已签到。
+	attendanceKey := generateAttendanceKey(token)
+	if opts.Store != nil {
+		has, err := opts.Store.Has(attendanceKey)
+		if err != nil {
+			return fmt.Errorf("读取签到状态失败: %w", err)
+		}
+		if has {
+			logger.Notify(fmt.Sprintf("\n--- 账号 %d/%d ---", accountNumber, totalAccounts))
+			logger.Info("今天已经签到过，跳过")
+			result.Accounts.Skipped++
+			return nil
+		}
+	}
+
+	logger.Notify(fmt.Sprintf("\n--- 账号 %d/%d ---", accountNumber, totalAccounts))
+	logger.Info("开始处理...")
+
+	client, err := NewClient()
+	if err != nil {
+		return err
+	}
+	code, err := client.grantAuthorizeCode(token)
+	if err != nil {
+		return err
+	}
+	if err := client.signIn(code); err != nil {
+		return err
+	}
+	groups, err := client.getBinding()
+	if err != nil {
+		return err
+	}
+
+	characters := expandCharacters(groups)
+	accountHasError := false
+	for _, p := range characters {
+		gs, ok := result.CharactersByGame[p.GameID]
+		if !ok {
+			gs = &GameStats{GameName: p.GameName}
+			result.CharactersByGame[p.GameID] = gs
+		}
+		gs.Total++
+
+		res := attendCharacter(client, p, opts.MaxRetries, opts.Anonymous, func(retriesLeft int) {
+			logger.Log(fmt.Sprintf("操作失败，剩余重试次数: %d", retriesLeft))
+		})
+
+		if res.hasError {
+			logger.InfoError(res.message)
+			gs.Failed++
+			accountHasError = true
+		} else {
+			logger.Info(res.message)
+			if res.success {
+				gs.Succeeded++
+			} else {
+				gs.AlreadyAttended++
+			}
+		}
+	}
+
+	if !accountHasError {
+		if opts.Store != nil {
+			if err := opts.Store.Set(attendanceKey); err != nil {
+				logger.Log(fmt.Sprintf("写入签到状态失败: %v", err))
+			}
+		}
+		result.Accounts.Successful++
+	} else {
+		result.Accounts.Failed++
+		result.Accounts.FailedIndexes = append(result.Accounts.FailedIndexes, accountNumber)
+	}
+	return nil
+}
+
+// printSummary 输出执行摘要到通知。
+func printSummary(logger Logger, result *RunResult) {
+	logger.Notify("\n========== 执行摘要 ==========")
+	logger.Notify("账号统计:")
+	logger.Notify(fmt.Sprintf("  • 总数: %d", result.Accounts.Total))
+	logger.Notify(fmt.Sprintf("  • 成功: %d", result.Accounts.Successful))
+	logger.Notify(fmt.Sprintf("  • 跳过: %d", result.Accounts.Skipped))
+	if result.Accounts.Failed > 0 {
+		idx := ""
+		for i, n := range result.Accounts.FailedIndexes {
+			if i > 0 {
+				idx += ", "
+			}
+			idx += fmt.Sprintf("#%d", n)
+		}
+		logger.NotifyError(fmt.Sprintf("  • 失败: %d (账号 %s)", result.Accounts.Failed, idx))
+	}
+
+	if len(result.CharactersByGame) > 0 {
+		for _, gs := range result.CharactersByGame {
+			logger.Notify(fmt.Sprintf("\n【%s】角色统计:", gs.GameName))
+			logger.Notify(fmt.Sprintf("  • 总数: %d", gs.Total))
+			logger.Notify(fmt.Sprintf("  • 本次签到成功: %d", gs.Succeeded))
+			logger.Notify(fmt.Sprintf("  • 今天已签到: %d", gs.AlreadyAttended))
+			if gs.Failed > 0 {
+				logger.NotifyError(fmt.Sprintf("  • 签到失败: %d", gs.Failed))
+			}
+		}
+	}
+}

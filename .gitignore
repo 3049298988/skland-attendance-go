@@ -1,10 +1,16 @@
-node_modules
-.env
-package-lock.json
-.vscode
-.dev.vars
+# Go 构建产物
+/skland-attendance
+/skland-attendance.exe
+/dist/
+*.exe
 
-.wrangler
-.output
-.data
-data
+# 本地数据（签到状态持久化）
+/.data/
+/data/
+
+# 编辑器
+.vscode/
+.idea/
+
+# 环境变量
+.env
