@@ -1,8 +1,14 @@
 name: attendance
 
-# 每日自动签到。相比原 TypeScript 版本，这里直接编译并运行 Go 单文件程序，
-# 不再启动 nitro dev 服务、不再轮询 localhost，退出码干净，彻底规避了
-# 原 action 的“私有仓库超时 / 模块导出错误 / ELIFECYCLE exit 129”等问题。
+# 每日自动签到。
+#
+# 运行策略（按优先级回退，尽量省去现场编译）：
+#   1. 直接下载【本仓库】最新 Release 里对应架构的 Go 可执行文件并运行；
+#   2. 本仓库没有可用 Release，则尝试【主仓库】(3049298988/skland-attendance-go) 的 Release；
+#   3. 以上都拿不到，最后才现场 go build 自行构建。
+#
+# 相比原 TypeScript 版本，这里不再启动 nitro dev 服务、不再轮询 localhost，
+# 退出码干净，彻底规避了原 action 的“私有仓库超时 / 模块导出错误 / ELIFECYCLE exit 129”等问题。
 on:
   schedule:
     # 每天 UTC 16:00（北京时间次日 00:00）执行
@@ -19,6 +25,10 @@ on:
       SKLAND_MAX_RETRIES:
         required: false
 
+env:
+  # 主仓库（用于第 2 级回退）
+  MAIN_REPO: 3049298988/skland-attendance-go
+
 jobs:
   attendance:
     runs-on: ubuntu-latest
@@ -26,17 +36,63 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      # 根据 runner 架构确定要下载的 Release 产物名（build.yml 产物：skland-attendance-<os>-<arch>）。
+      - name: Detect binary name
+        id: arch
+        run: |
+          case "$(uname -m)" in
+            x86_64|amd64) a=amd64 ;;
+            aarch64|arm64) a=arm64 ;;
+            *) a=amd64 ;;
+          esac
+          echo "bin=skland-attendance-linux-${a}" >> "$GITHUB_OUTPUT"
+          echo "架构: $(uname -m) -> linux-${a}"
+
+      # 依次尝试从「本仓库 → 主仓库」的最新 Release 下载可执行文件。
+      # 成功下载则写出 run_mode=download，否则 run_mode=build。
+      - name: Try download prebuilt binary from Release
+        id: fetch
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -uo pipefail
+          bin="${{ steps.arch.outputs.bin }}"
+          for repo in "${{ github.repository }}" "${{ env.MAIN_REPO }}"; do
+            echo ">>> 尝试从仓库 $repo 的最新 Release 下载 $bin"
+            # gh release download 会自动定位最新 release 并下载指定 asset，处理认证
+            if gh release download --repo "$repo" --pattern "$bin" --output "$bin" --clobber 2>/dev/null && [ -s "$bin" ]; then
+              chmod +x "$bin"
+              echo "    ✅ 已从 $repo 下载成功"
+              echo "run_mode=download" >> "$GITHUB_OUTPUT"
+              exit 0
+            else
+              echo "    未找到或下载失败，继续尝试下一个来源"
+              rm -f "$bin"
+            fi
+          done
+          echo ">>> 所有 Release 均不可用，将改为现场构建"
+          echo "run_mode=build" >> "$GITHUB_OUTPUT"
+
       - name: Setup Go
+        if: steps.fetch.outputs.run_mode == 'build'
         uses: actions/setup-go@v5
         with:
           go-version: '1.23'
           cache: true
 
-      - name: Build
+      - name: Build from source (fallback)
+        if: steps.fetch.outputs.run_mode == 'build'
         run: go build -trimpath -ldflags "-s -w" -o skland-attendance ./cmd/skland-attendance
 
       - name: Run daily attendance
-        run: ./skland-attendance
+        run: |
+          bin="${{ steps.arch.outputs.bin }}"
+          # 下载模式下二进制名为 <bin>；构建模式下为 skland-attendance，统一一下。
+          if [ -x "$bin" ]; then
+            ./"$bin"
+          else
+            ./skland-attendance
+          fi
         env:
           SKLAND_TOKENS: ${{ secrets.SKLAND_TOKENS }}
           SKLAND_NOTIFICATION_URLS: ${{ secrets.SKLAND_NOTIFICATION_URLS }}
