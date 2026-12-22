@@ -1,7 +1,11 @@
-// Package config 负责从环境变量读取运行配置，保持与原 TypeScript 版本一致的环境变量名。
+// Package config 负责读取运行配置。
+//
+// 配置来源优先级：命令行指定 > 进程环境变量 > 当前目录下的 .env 文件。
+// 环境变量名与原 TypeScript 版本保持一致，方便老用户平滑迁移。
 package config
 
 import (
+	"bufio"
 	"os"
 	"strconv"
 	"strings"
@@ -23,9 +27,15 @@ type Config struct {
 	DisableKV bool
 }
 
-// Load 从进程环境变量读取配置。
-func Load() *Config {
-	c := &Config{
+// Load 读取配置：先加载 .env 文件（不覆盖已有环境变量），再从环境变量读取。
+// envFile 为空时默认读取当前目录的 .env。
+func Load(envFile string) *Config {
+	if envFile == "" {
+		envFile = ".env"
+	}
+	loadDotEnv(envFile)
+
+	return &Config{
 		Tokens:           splitByComma(os.Getenv("SKLAND_TOKENS")),
 		NotificationURLs: splitByComma(os.Getenv("SKLAND_NOTIFICATION_URLS")),
 		MaxRetries:       parseIntDefault(os.Getenv("SKLAND_MAX_RETRIES"), 3),
@@ -33,7 +43,46 @@ func Load() *Config {
 		DataDir:          stringDefault(os.Getenv("SKLAND_DATA_DIR"), ".data"),
 		DisableKV:        os.Getenv("DISABLE_KV") != "",
 	}
-	return c
+}
+
+// loadDotEnv 解析 .env 文件并写入进程环境变量（已存在的环境变量不覆盖）。
+// 支持 # 注释、空行、KEY=VALUE、值两侧的引号。
+func loadDotEnv(path string) {
+	f, err := os.Open(path)
+	if err != nil {
+		return // 文件不存在时静默跳过
+	}
+	defer f.Close()
+
+	scanner := bufio.NewScanner(f)
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		// 去掉行内注释（仅当 # 前有空格时，避免误伤值中的 #）。
+		if i := strings.Index(line, " #"); i >= 0 {
+			line = strings.TrimSpace(line[:i])
+		}
+		eq := strings.Index(line, "=")
+		if eq < 0 {
+			continue
+		}
+		key := strings.TrimSpace(line[:eq])
+		val := strings.TrimSpace(line[eq+1:])
+		// 去掉成对引号。
+		if len(val) >= 2 && ((val[0] == '"' && val[len(val)-1] == '"') || (val[0] == '\'' && val[len(val)-1] == '\'')) {
+			val = val[1 : len(val)-1]
+		}
+		if key == "" {
+			continue
+		}
+		// 已存在的真实环境变量优先，不覆盖。
+		if _, exists := os.LookupEnv(key); exists {
+			continue
+		}
+		_ = os.Setenv(key, val)
+	}
 }
 
 // splitByComma 按逗号切分并去掉空白项，空串返回空切片。

@@ -26,7 +26,20 @@ Go 版直接编译为单文件二进制，跑完即退，**退出码干净**（�
 
 ## 快速开始
 
-### 方式一：GitHub Actions（推荐，零服务器）
+### 最简单：双击运行，跟着提示做（推荐新手）
+
+下载对应系统的可执行文件后，**直接双击运行**（Windows 双击 `.exe`；macOS / Linux 在终端里运行 `./skland-attendance`）。
+
+程序检测到还没配置时，会**自动进入「傻瓜式配置向导」**，全程只需要：复制 → 粘贴 → 按回车，跟着屏幕提示一步步做即可，无需看文档、无需懂任何配置：
+
+1. **粘贴凭据**：向导会告诉你去哪个网址复制，粘贴后回车；想加多个账号就按提示继续加；
+2. **选择是否隐藏角色名**：按 `y` 或直接回车；
+3. **选择推送方式（可选）**：输入数字选 Bark / Server 酱 / 飞书 / Telegram，或选「不设置」；
+4. 完成后自动保存配置并**立即开始签到**。下次再运行就直接签到，不用重新填。
+
+> 想重新配置，运行 `./skland-attendance --wizard` 即可。
+
+### 方式二：GitHub Actions（零服务器，定时自动签到）
 
 1. **Fork 本仓库**。
 2. 进入 `Settings` → `Secrets and variables` → `Actions` → `New repository secret`，添加：
@@ -40,21 +53,27 @@ Go 版直接编译为单文件二进制，跑完即退，**退出码干净**（�
 
 3. 进入 `Actions` 标签页启用工作流。之后每天 UTC 16:00（北京时间次日 00:00）自动签到，也可在 `attendance` 工作流中手动 `Run workflow`。
 
-### 方式二：本地运行
+### 方式三：命令行 / 环境变量（适合进阶用户）
 
 ```bash
 # 编译（需 Go 1.23+）
 go build -o skland-attendance ./cmd/skland-attendance
 
-# 运行
+# 方式 A：直接用环境变量运行
 SKLAND_TOKENS="你的token" \
-SKLAND_NOTIFICATION_URLS="bark://你的设备key@api.day.app" \
+SKLAND_NOTIFICATION_URLS="bark://你的Key@api.day.app" \
 ./skland-attendance
+
+# 方式 B：复制模板改 .env 后运行
+cp .env.example .env   # 编辑 .env 填入配置
+./skland-attendance
+
+# 常用参数
+./skland-attendance --check     # 只检查配置对不对，不签到
+./skland-attendance --wizard    # 重新进入配置向导
+./skland-attendance --help      # 查看全部说明
 ```
 
-### 方式三：使用预编译二进制
-
-在 [Releases](https://github.com/3049298988/skland-attendance-go/releases) 页面下载对应平台的可执行文件，设置环境变量后直接运行。
 
 ## 配置说明
 
@@ -103,6 +122,26 @@ internal/store/          本地文件签到状态持久化
 legacy/                  原 TypeScript 版本源码（归档）
 .github/workflows/       build.yml（多平台编译发布） / schedule.yml（定时签到）
 ```
+
+## 常见问题（FAQ）
+
+**Q：双击没反应 / 一闪而过？**
+Windows 上双击 `.exe` 会打开一个窗口跑完就关。想看到结果，请在「命令提示符 / PowerShell」里运行它，或先运行 `skland-attendance --wizard` 配置好。macOS 首次运行若提示"无法验证开发者"，右键点它选「打开」，或在「系统设置 → 隐私与安全性」里允许。
+
+**Q：提示「登录已过期，请重新登录」？**
+凭据（token）失效了，重新获取一次：登录 https://www.skland.com/ 后打开 https://web-api.skland.com/account/info/hg ，复制新的 `content`，再运行 `./skland-attendance --wizard` 重新填。
+
+**Q：怎么加多个账号？**
+向导里添加第一个账号后会问「还要添加更多账号吗」，输入 `y` 继续加即可；用环境变量则是多个 token 用英文逗号分隔。
+
+**Q：签到结果只在屏幕显示，怎么推送到手机？**
+重新运行 `./skland-attendance --wizard`，在第 3 步选择推送方式（Bark 最简单，装个 Bark App 即可）。不设置推送也能正常签到，只是结果不推手机。
+
+**Q：会不会重复签到？**
+不会。程序会记录当天已签到的账号并跳过；即使记录丢失，森空岛接口本身也会返回「今天已经签到过了」，不会重复领取。
+
+**Q：配置文件存在哪？**
+向导会把配置存到当前目录的 `.env` 文件（纯文本，可随时编辑）。签到状态存在 `.data/` 目录。
 
 ## 免责声明
 

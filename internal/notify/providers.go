@@ -51,25 +51,39 @@ func withProtocol(u *url.URL, proto string) string {
 	return cp.String()
 }
 
-// sendBark 发送 Bark 推送。
-// 格式：bark://deviceKey@host/... ，实际请求 https://host/push。
-func sendBark(u *url.URL, msg Message) error {
-	if u.Host == "" {
-		return fmt.Errorf("Bark 缺少 host")
-	}
-	deviceKeys := strings.Split(strings.Trim(u.Path, "/"), "/")
+// barkKeys 从 Bark URL 中解析 device key：优先用户名位置，其次路径。
+func barkKeys(u *url.URL) []string {
 	var keys []string
-	for _, k := range deviceKeys {
+	if name := u.User.Username(); name != "" {
+		keys = append(keys, name)
+	}
+	for _, k := range strings.Split(strings.Trim(u.Path, "/"), "/") {
 		if k != "" {
 			keys = append(keys, k)
 		}
 	}
+	return keys
+}
+
+// sendBark 发送 Bark 推送。
+// 支持两种写法：
+//
+//	bark://deviceKey@host        （key 在用户名位置，向导生成的就是这种）
+//	bark://host/deviceKey        （key 在路径里，兼容 statocysts 风格）
+//
+// 实际请求 https://host/push。
+func sendBark(u *url.URL, msg Message) error {
+	if u.Host == "" {
+		return fmt.Errorf("Bark 缺少 host")
+	}
+	keys := barkKeys(u)
 	if len(keys) == 0 {
-		return fmt.Errorf("Bark 缺少 device key")
+		return fmt.Errorf("Bark 缺少 device key（形如 bark://你的Key@api.day.app）")
 	}
 	base := *u
 	base.Path = ""
 	base.RawQuery = ""
+	base.User = nil
 	endpoint := withProtocol(&base, "https") + "/push"
 
 	body := map[string]interface{}{

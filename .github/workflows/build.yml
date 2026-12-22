@@ -52,7 +52,7 @@ jobs:
           ext=""
           if [ "$GOOS" = "windows" ]; then ext=".exe"; fi
           out="skland-attendance-${GOOS}-${GOARCH}${ext}"
-          go build -trimpath -ldflags "-s -w" -o "dist/${out}" ./cmd/skland-attendance
+          go build -trimpath -ldflags "-s -w -X main.version=${GITHUB_REF_NAME}" -o "dist/${out}" ./cmd/skland-attendance
           echo "已构建: dist/${out}"
 
       - name: Upload artifact
