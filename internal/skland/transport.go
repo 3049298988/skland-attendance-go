@@ -2,10 +2,12 @@ package skland
 
 import (
 	"bytes"
+	"compress/gzip"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"time"
 )
 
@@ -16,6 +18,10 @@ type rawResponse struct {
 }
 
 // doRaw 发起一次请求并返回原始响应体。
+//
+// 注意：请求头里手动设置了 accept-encoding: gzip（与上游一致），
+// 此时 Go 的 http.Client 不会自动解压响应，需要我们自己按 Content-Encoding 解压，
+// 否则会拿到 gzip 压缩后的乱码字节。
 func (c *Client) doRaw(method, fullURL string, headers map[string]string, body []byte) (*rawResponse, error) {
 	var reader io.Reader
 	if body != nil {
@@ -33,7 +39,18 @@ func (c *Client) doRaw(method, fullURL string, headers map[string]string, body [
 		return nil, err
 	}
 	defer resp.Body.Close()
-	raw, err := io.ReadAll(resp.Body)
+
+	var bodyReader io.Reader = resp.Body
+	// 若响应被 gzip 压缩，则自动解压。
+	if strings.Contains(strings.ToLower(resp.Header.Get("Content-Encoding")), "gzip") {
+		gz, err := gzip.NewReader(resp.Body)
+		if err == nil {
+			defer gz.Close()
+			bodyReader = gz
+		}
+	}
+
+	raw, err := io.ReadAll(bodyReader)
 	if err != nil {
 		return nil, err
 	}
