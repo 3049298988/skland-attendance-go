@@ -30,6 +30,13 @@ type RunOptions struct {
 	Verbose    bool // 是否输出详细步骤日志
 }
 
+// accountOutcome 单个账号的处理结果，由 Run 统一记账，避免 processAccount 直接改动全局统计。
+type accountOutcome struct {
+	skipped   bool               // 今天已签到，整账号跳过
+	failed    bool               // 处理过程中出现错误或存在失败角色
+	gameStats map[int]*GameStats // 本账号各游戏的统计（待合并到总结果）
+}
+
 // Run 执行完整的签到流程，返回汇总结果。
 func Run(opts RunOptions) RunResult {
 	logger := opts.Logger
@@ -47,12 +54,31 @@ func Run(opts RunOptions) RunResult {
 
 	for i, token := range opts.Tokens {
 		accountNumber := i + 1
-		if err := processAccount(token, accountNumber, len(opts.Tokens), opts, &result); err != nil {
-			logger.Notify(fmt.Sprintf("\n--- 账号 %d/%d ---", accountNumber, len(opts.Tokens)))
-			logger.InfoError(fmt.Sprintf("处理失败: %v", err))
+		outcome := processAccount(token, accountNumber, len(opts.Tokens), opts)
+
+		// 合并本账号的游戏统计到总结果。
+		for gameID, gs := range outcome.gameStats {
+			total, ok := result.CharactersByGame[gameID]
+			if !ok {
+				result.CharactersByGame[gameID] = gs
+				continue
+			}
+			total.Total += gs.Total
+			total.Succeeded += gs.Succeeded
+			total.AlreadyAttended += gs.AlreadyAttended
+			total.Failed += gs.Failed
+		}
+
+		// 记账。
+		switch {
+		case outcome.skipped:
+			result.Accounts.Skipped++
+		case outcome.failed:
 			result.HasFailed = true
 			result.Accounts.Failed++
 			result.Accounts.FailedIndexes = append(result.Accounts.FailedIndexes, accountNumber)
+		default:
+			result.Accounts.Successful++
 		}
 	}
 
@@ -60,22 +86,26 @@ func Run(opts RunOptions) RunResult {
 	return result
 }
 
-// processAccount 处理单个账号的签到。
-func processAccount(token string, accountNumber, totalAccounts int, opts RunOptions, result *RunResult) error {
+// processAccount 处理单个账号的签到，返回该账号的处理结果（不直接修改全局统计）。
+func processAccount(token string, accountNumber, totalAccounts int, opts RunOptions) accountOutcome {
 	logger := opts.Logger
+	outcome := accountOutcome{gameStats: make(map[int]*GameStats)}
 
 	// 检查今天是否已签到。
 	attendanceKey := generateAttendanceKey(token)
 	if opts.Store != nil {
 		has, err := opts.Store.Has(attendanceKey)
 		if err != nil {
-			return fmt.Errorf("读取签到状态失败: %w", err)
+			logger.Notify(fmt.Sprintf("\n--- 账号 %d/%d ---", accountNumber, totalAccounts))
+			logger.InfoError(fmt.Sprintf("处理失败: 读取签到状态失败: %v", err))
+			outcome.failed = true
+			return outcome
 		}
 		if has {
 			logger.Notify(fmt.Sprintf("\n--- 账号 %d/%d ---", accountNumber, totalAccounts))
 			logger.Info("今天已经签到过，跳过")
-			result.Accounts.Skipped++
-			return nil
+			outcome.skipped = true
+			return outcome
 		}
 	}
 
@@ -88,37 +118,19 @@ func processAccount(token string, accountNumber, totalAccounts int, opts RunOpti
 		}
 	}
 
-	debug("获取设备指纹...")
-	client, err := NewClient()
+	client, characters, err := loginAndBind(token, debug)
 	if err != nil {
-		return err
+		logger.InfoError(fmt.Sprintf("处理失败: %v", err))
+		outcome.failed = true
+		return outcome
 	}
-	debug("设备指纹获取成功")
-	debug("用 token 换取 OAuth 授权码...")
-	code, err := client.grantAuthorizeCode(token)
-	if err != nil {
-		return err
-	}
-	debug("OAuth 授权码获取成功")
-	debug("用授权码换取凭据 (cred/token)...")
-	if err := client.signIn(code); err != nil {
-		return err
-	}
-	debug("凭据获取成功")
-	debug("查询账号绑定的游戏角色...")
-	groups, err := client.getBinding()
-	if err != nil {
-		return err
-	}
-	debug("绑定信息获取成功，共 %d 组绑定", len(groups))
 
-	characters := expandCharacters(groups)
 	accountHasError := false
 	for _, p := range characters {
-		gs, ok := result.CharactersByGame[p.GameID]
+		gs, ok := outcome.gameStats[p.GameID]
 		if !ok {
 			gs = &GameStats{GameName: p.GameName}
-			result.CharactersByGame[p.GameID] = gs
+			outcome.gameStats[p.GameID] = gs
 		}
 		gs.Total++
 
@@ -140,18 +152,50 @@ func processAccount(token string, accountNumber, totalAccounts int, opts RunOpti
 		}
 	}
 
-	if !accountHasError {
-		if opts.Store != nil {
-			if err := opts.Store.Set(attendanceKey); err != nil {
-				logger.Log(fmt.Sprintf("写入签到状态失败: %v", err))
-			}
-		}
-		result.Accounts.Successful++
-	} else {
-		result.Accounts.Failed++
-		result.Accounts.FailedIndexes = append(result.Accounts.FailedIndexes, accountNumber)
+	if accountHasError {
+		outcome.failed = true
+		return outcome
 	}
-	return nil
+
+	// 全部角色成功才记录签到状态。
+	if opts.Store != nil {
+		if err := opts.Store.Set(attendanceKey); err != nil {
+			logger.Log(fmt.Sprintf("写入签到状态失败: %v", err))
+		}
+	}
+	return outcome
+}
+
+// loginAndBind 完成一次登录并获取待签到的角色列表（设备指纹 → OAuth → 凭据 → 绑定 → 展开）。
+func loginAndBind(token string, debug func(string, ...interface{})) (*Client, []BindingPlayer, error) {
+	debug("获取设备指纹...")
+	client, err := NewClient()
+	if err != nil {
+		return nil, nil, err
+	}
+	debug("设备指纹获取成功")
+
+	debug("用 token 换取 OAuth 授权码...")
+	code, err := client.grantAuthorizeCode(token)
+	if err != nil {
+		return nil, nil, err
+	}
+	debug("OAuth 授权码获取成功")
+
+	debug("用授权码换取凭据 (cred/token)...")
+	if err := client.signIn(code); err != nil {
+		return nil, nil, err
+	}
+	debug("凭据获取成功")
+
+	debug("查询账号绑定的游戏角色...")
+	groups, err := client.getBinding()
+	if err != nil {
+		return nil, nil, err
+	}
+	debug("绑定信息获取成功，共 %d 组绑定", len(groups))
+
+	return client, expandCharacters(groups), nil
 }
 
 // printSummary 输出执行摘要到通知。

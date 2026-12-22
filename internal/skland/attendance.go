@@ -73,12 +73,12 @@ type attendanceResult struct {
 	hasError bool
 }
 
-// attendCharacter 带重试地签到单个角色。
+// attendCharacter 带重试地签到单个角色，并统一拼接角色名到结果消息。
 func attendCharacter(c *Client, p BindingPlayer, maxRetries int, anonymous bool, onRetry func(retriesLeft int)) attendanceResult {
 	label := formatCharacterName(p, anonymous)
 	var res attendanceResult
 	err := retry(maxRetries, time.Second, func() error {
-		r, err := doAttend(c, p, label)
+		r, err := doAttend(c, p)
 		if err != nil {
 			return err
 		}
@@ -88,67 +88,34 @@ func attendCharacter(c *Client, p BindingPlayer, maxRetries int, anonymous bool,
 	if err != nil {
 		// 「今天已签到」是正常终态，不算错误。
 		if errors.Is(err, errAlreadyAttended) {
-			return attendanceResult{
-				success: false,
-				message: fmt.Sprintf("%s 今天已经签到过了", label),
-			}
+			return attendanceResult{message: fmt.Sprintf("%s 今天已经签到过了", label)}
 		}
 		return attendanceResult{
-			success:  false,
-			message:  fmt.Sprintf("%s 签到过程中出现未知错误: %v", label, err),
 			hasError: true,
+			message:  fmt.Sprintf("%s 签到过程中出现未知错误: %v", label, err),
 		}
 	}
+	res.message = fmt.Sprintf("%s %s", label, res.message)
 	return res
 }
 
-// doAttend 根据游戏类型执行一次签到。
-func doAttend(c *Client, p BindingPlayer, label string) (attendanceResult, error) {
-	switch p.GameID {
-	case 1: // 明日方舟
-		st, err := c.getArknightsStatus(p.GameID, p.UID)
-		if err != nil {
-			return attendanceResult{}, err
-		}
-		if isArknightsAttendedToday(st) {
-			return attendanceResult{success: false, message: fmt.Sprintf("%s 今天已经签到过了", label)}, nil
-		}
-		data, err := c.attendArknights(p.GameID, p.UID)
-		if err != nil {
-			return attendanceResult{}, err
-		}
+// doAttend 通过注册表调度对应游戏的签到处理器。
+// 返回的 message 不含角色名（由 attendCharacter 统一拼接），便于处理器复用。
+func doAttend(c *Client, p BindingPlayer) (attendanceResult, error) {
+	h, ok := attendanceHandlers[p.GameID]
+	if !ok {
 		return attendanceResult{
-			success: true,
-			message: fmt.Sprintf("%s 签到成功，获得了%s", label, formatArknightsAwards(data.Awards)),
-		}, nil
-	case 3: // 终末地
-		if p.DefaultRole == nil {
-			return attendanceResult{success: false, message: fmt.Sprintf("%s 没有角色，跳过签到", label)}, nil
-		}
-		roleID := p.DefaultRole.RoleID
-		serverID := p.DefaultRole.ServerID
-		st, err := c.getEndfieldStatus(p.GameID, roleID, serverID)
-		if err != nil {
-			return attendanceResult{}, err
-		}
-		if st.HasToday {
-			return attendanceResult{success: false, message: fmt.Sprintf("%s 今天已经签到过了", label)}, nil
-		}
-		data, err := c.attendEndfield(p.GameID, roleID, serverID)
-		if err != nil {
-			return attendanceResult{}, err
-		}
-		return attendanceResult{
-			success: true,
-			message: fmt.Sprintf("%s 签到成功，获得了%s", label, formatEndfieldAwards(data.AwardIDs, data.ResourceInfoMap)),
-		}, nil
-	default:
-		return attendanceResult{
-			success:  false,
-			message:  fmt.Sprintf("%s 不支持的游戏 (gameId: %d)", label, p.GameID),
 			hasError: true,
+			message:  fmt.Sprintf("不支持的游戏 (gameId: %d)", p.GameID),
 		}, nil
 	}
+	// 前置校验：返回跳过原因时视为正常跳过（不算错误）。
+	if h.Validate != nil {
+		if reason := h.Validate(p); reason != "" {
+			return attendanceResult{message: reason + "，跳过签到"}, nil
+		}
+	}
+	return h.Attend(c, p)
 }
 
 // expandCharacters 将绑定信息展开为待签到的角色列表。
