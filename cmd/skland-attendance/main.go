@@ -41,6 +41,7 @@ func run() int {
 		showVersion2 = flag.Bool("v", false, "显示版本（简写）")
 		forceWizard  = flag.Bool("wizard", false, "强制进入配置向导")
 		check        = flag.Bool("check", false, "仅检查配置是否完整，不执行签到")
+		verbose      = flag.Bool("verbose", false, "显示详细日志（排查问题时用）")
 		envFile      = flag.String("env", "", "指定 .env 文件路径（默认 ./.env）")
 	)
 	flag.Usage = printHelp
@@ -66,7 +67,7 @@ func run() int {
 		cfg.Anonymous = res.Anonymous
 	}
 
-	fmt.Println("🚀 森空岛每日签到（Go 版）")
+	fmt.Printf("🚀 森空岛每日签到（Go 版） 版本: %s\n", version)
 
 	// 配置自检：给出明确、可操作的提示。
 	if len(cfg.Tokens) == 0 {
@@ -116,6 +117,7 @@ func run() int {
 		Anonymous:  cfg.Anonymous,
 		Store:      st,
 		Logger:     collector,
+		Verbose:    *verbose,
 	})
 
 	// 推送通知（仅在有成功或失败时）。

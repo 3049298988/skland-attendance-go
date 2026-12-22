@@ -27,6 +27,7 @@ type RunOptions struct {
 	Anonymous  bool
 	Store      Store // 可为 nil，表示不持久化
 	Logger     Logger
+	Verbose    bool // 是否输出详细步骤日志
 }
 
 // Run 执行完整的签到流程，返回汇总结果。
@@ -81,21 +82,35 @@ func processAccount(token string, accountNumber, totalAccounts int, opts RunOpti
 	logger.Notify(fmt.Sprintf("\n--- 账号 %d/%d ---", accountNumber, totalAccounts))
 	logger.Info("开始处理...")
 
+	debug := func(format string, args ...interface{}) {
+		if opts.Verbose {
+			logger.Log(fmt.Sprintf("  [调试] "+format, args...))
+		}
+	}
+
+	debug("获取设备指纹...")
 	client, err := NewClient()
 	if err != nil {
 		return err
 	}
+	debug("设备指纹获取成功")
+	debug("用 token 换取 OAuth 授权码...")
 	code, err := client.grantAuthorizeCode(token)
 	if err != nil {
 		return err
 	}
+	debug("OAuth 授权码获取成功")
+	debug("用授权码换取凭据 (cred/token)...")
 	if err := client.signIn(code); err != nil {
 		return err
 	}
+	debug("凭据获取成功")
+	debug("查询账号绑定的游戏角色...")
 	groups, err := client.getBinding()
 	if err != nil {
 		return err
 	}
+	debug("绑定信息获取成功，共 %d 组绑定", len(groups))
 
 	characters := expandCharacters(groups)
 	accountHasError := false

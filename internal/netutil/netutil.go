@@ -72,6 +72,7 @@ func NewHTTPClient(timeout time.Duration) *http.Client {
 
 	transport := &http.Transport{
 		DialContext:           dialer.DialContext,
+		TLSClientConfig:       tlsConfig(),
 		ForceAttemptHTTP2:     true,
 		MaxIdleConns:          100,
 		IdleConnTimeout:       90 * time.Second,

@@ -55,13 +55,21 @@ func (c *Client) sign(path, query string, body []byte) (map[string]string, error
 		return nil, fmt.Errorf("森空岛 token 未设置")
 	}
 	timestamp := strconv.FormatInt((time.Now().UnixMilli()-serverTimestampGap.Milliseconds())/1000, 10)
-	signHeaders := map[string]string{
-		"platform":  "3",
-		"timestamp": timestamp,
-		"dId":       c.did,
-		"vName":     "1.0.0",
+	// 注意：签名头 JSON 的字段顺序必须与上游 skland-kit 完全一致：
+	// {platform, timestamp, dId, vName}。JS 的 JSON.stringify 保留插入顺序，
+	// 而 Go 的 map 序列化会按 key 字母排序（dId 会跑到最前），导致签名不一致、
+	// 服务器返回 code=10000「请求异常」。因此这里用固定顺序的 struct 保证字节序一致。
+	signHeaders := struct {
+		Platform  string `json:"platform"`
+		Timestamp string `json:"timestamp"`
+		DId       string `json:"dId"`
+		VName     string `json:"vName"`
+	}{
+		Platform:  "3",
+		Timestamp: timestamp,
+		DId:       c.did,
+		VName:     "1.0.0",
 	}
-	// Go 的 map 序列化按 key 排序，与 JS JSON.stringify 的顺序一致。
 	signHeadersJSON, _ := json.Marshal(signHeaders)
 
 	bodyStr := ""
@@ -81,10 +89,10 @@ func (c *Client) sign(path, query string, body []byte) (map[string]string, error
 		"accept-encoding":  "gzip",
 		"connection":       "close",
 		"x-requested-with": "com.hypergryph.skland",
-		"platform":         signHeaders["platform"],
+		"platform":         signHeaders.Platform,
 		"timestamp":        timestamp,
 		"dId":              c.did,
-		"vName":            signHeaders["vName"],
+		"vName":            signHeaders.VName,
 		"sign":             sign,
 		"cred":             c.cred,
 	}, nil
