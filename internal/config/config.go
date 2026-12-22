@@ -41,9 +41,20 @@ func Load(envFile string) *Config {
 		Tokens:           splitByComma(os.Getenv("SKLAND_TOKENS")),
 		NotificationURLs: splitByComma(os.Getenv("SKLAND_NOTIFICATION_URLS")),
 		MaxRetries:       parseIntDefault(os.Getenv("SKLAND_MAX_RETRIES"), 3),
-		Anonymous:        os.Getenv("SKLAND_ANONYMOUS") != "",
+		Anonymous:        parseBoolEnv(os.Getenv("SKLAND_ANONYMOUS")),
 		DataDir:          stringDefault(os.Getenv("SKLAND_DATA_DIR"), ".data"),
-		DisableKV:        os.Getenv("DISABLE_KV") != "",
+		DisableKV:        parseBoolEnv(os.Getenv("DISABLE_KV")),
+	}
+}
+
+// parseBoolEnv 解析布尔型环境变量：true/1/yes/on 视为开启，
+// false/0/no/off/空 视为关闭，其余非空值也视为开启（兼容"设任意值即开启"的老习惯）。
+func parseBoolEnv(value string) bool {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "", "false", "0", "no", "off":
+		return false
+	default:
+		return true
 	}
 }
 

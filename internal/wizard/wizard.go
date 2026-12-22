@@ -28,11 +28,15 @@ func Run() (*Result, error) {
 
 	// ---- 第一步：森空岛凭据（支持多账号）----
 	fmt.Println("【第 1 步 / 共 3 步】填写森空岛凭据（token）")
-	fmt.Println("  获取方法：")
-	fmt.Println("    1. 电脑浏览器打开 https://www.skland.com/ 并登录")
+	fmt.Println("  这是登录森空岛的「通行证」，用来代表你签到。获取方法：")
+	fmt.Println("    1. 电脑浏览器打开 https://www.skland.com/ 并登录你的账号")
 	fmt.Println("    2. 再打开这个网址：https://web-api.skland.com/account/info/hg")
-	fmt.Println("    3. 页面会显示一段内容，把整段内容全部复制下来")
-	fmt.Println("       （直接复制整段 JSON 也行，程序会自动识别）")
+	fmt.Println("    3. 页面会显示一段内容（形如 {\"data\":{\"content\":\"xxxx\"}}），")
+	fmt.Println("       把整段内容全部复制下来即可，程序会自动提取其中的凭据")
+	fmt.Println("  说明：")
+	fmt.Println("    • 凭据会过期（一般约 7 天），过期后签到会提示「用户未登录」，")
+	fmt.Println("      届时重新按上面步骤获取一次、重新运行本程序即可。")
+	fmt.Println("    • 有多个森空岛账号？可以逐个添加，每个账号粘贴一次。")
 	fmt.Println()
 
 	for {
@@ -54,12 +58,16 @@ func Run() (*Result, error) {
 
 	// ---- 第二步：是否隐藏角色名 ----
 	fmt.Println("【第 2 步 / 共 3 步】隐私设置")
-	ans := prompt(reader, "是否隐藏角色名（签到结果里把名字打码）？输入 y 隐藏，直接回车不隐藏：")
+	fmt.Println("  签到结果里会显示角色名（如「博士#1234」「管理员」）。")
+	fmt.Println("  如果你要把结果分享/截图给别人，可以把它打码（如「博****#1234」）。")
+	ans := prompt(reader, "是否隐藏角色名？输入 y 隐藏，直接回车不隐藏：")
 	res.Anonymous = strings.EqualFold(strings.TrimSpace(ans), "y")
 	fmt.Println()
 
 	// ---- 第三步：推送通知（可选）----
-	fmt.Println("【第 3 步 / 共 3 步】推送通知（可选，不设置也能签到，只是结果只在屏幕显示）")
+	fmt.Println("【第 3 步 / 共 3 步】推送通知（可选）")
+	fmt.Println("  配置后，每次签到结果会推送到你的手机/微信/群，方便查看。")
+	fmt.Println("  不配置也完全能签到，只是结果只在屏幕显示。")
 	res.NotificationURLs = setupNotify(reader)
 	fmt.Println()
 
@@ -70,6 +78,7 @@ func Run() (*Result, error) {
 	} else {
 		fmt.Printf("💾 配置已保存到 %s，下次直接运行程序即可，无需重新填写。\n", envPath)
 	}
+	fmt.Println("▶️  配置完成，马上开始第一次签到……")
 	fmt.Println()
 
 	return res, nil
@@ -116,7 +125,10 @@ func setupNotify(reader *bufio.Reader) []string {
 }
 
 func setupBark(reader *bufio.Reader) string {
-	fmt.Println("  Bark 配置：打开手机 Bark App，首页能看到一串以字母数字组成的 Key（也叫设备码）。")
+	fmt.Println("  Bark（iPhone 最简单）：")
+	fmt.Println("    1. App Store 搜索安装「Bark」")
+	fmt.Println("    2. 打开 App，首页会显示一串以字母数字组成的 Key（也叫设备码）")
+	fmt.Println("    3. 复制那串 Key 粘贴到下面（也可直接粘贴 App 里给出的完整推送地址）")
 	key := strings.TrimSpace(prompt(reader, "  请粘贴你的 Bark Key："))
 	if key == "" {
 		return ""
@@ -129,7 +141,9 @@ func setupBark(reader *bufio.Reader) string {
 }
 
 func setupServerChan(reader *bufio.Reader) string {
-	fmt.Println("  Server 酱配置：打开 https://sct.ftqq.com/ 登录后复制 SendKey（形如 SCTxxxxxx）。")
+	fmt.Println("  Server 酱（推送到微信）：")
+	fmt.Println("    1. 打开 https://sct.ftqq.com/ 用微信扫码登录")
+	fmt.Println("    2. 在「SendKey」页面复制你的 SendKey（形如 SCTxxxxxx）")
 	key := strings.TrimSpace(prompt(reader, "  请粘贴你的 SendKey："))
 	if key == "" {
 		return ""
@@ -138,7 +152,9 @@ func setupServerChan(reader *bufio.Reader) string {
 }
 
 func setupLark(reader *bufio.Reader) string {
-	fmt.Println("  飞书配置：在飞书群里添加「自定义机器人」，复制 Webhook 地址（形如 https://open.feishu.cn/open-apis/bot/v2/hook/xxxx）。")
+	fmt.Println("  飞书 / Lark 群机器人：")
+	fmt.Println("    1. 在飞书群里点「群设置 → 群机器人 → 添加机器人 → 自定义机器人」")
+	fmt.Println("    2. 复制它给出的 Webhook 地址（形如 https://open.feishu.cn/open-apis/bot/v2/hook/xxxx）")
 	hook := strings.TrimSpace(prompt(reader, "  请粘贴 Webhook 地址："))
 	if hook == "" {
 		return ""
@@ -151,7 +167,9 @@ func setupLark(reader *bufio.Reader) string {
 }
 
 func setupTelegram(reader *bufio.Reader) string {
-	fmt.Println("  Telegram 配置：找 @BotFather 创建机器人拿到 botToken；再找 @userinfobot 拿到你的 chatId。")
+	fmt.Println("  Telegram：")
+	fmt.Println("    1. 找 @BotFather 发送 /newbot 创建机器人，拿到 botToken（形如 123456:ABC-xxx）")
+	fmt.Println("    2. 找 @userinfobot 发送任意消息，拿到你的 chatId（一串数字）")
 	token := strings.TrimSpace(prompt(reader, "  请输入 botToken："))
 	if token == "" {
 		return ""
@@ -176,16 +194,41 @@ func envFilePath() string {
 }
 
 // saveEnv 将配置写入指定路径的 .env 文件。
+// 输出全部可用参数（含默认值与注释），方便用户后续手动微调，避免"参数不全"。
 func saveEnv(res *Result, path string) error {
 	var b strings.Builder
-	b.WriteString("# 由配置向导自动生成\n")
-	b.WriteString("SKLAND_TOKENS=" + strings.Join(res.Tokens, ",") + "\n")
-	if len(res.NotificationURLs) > 0 {
-		b.WriteString("SKLAND_NOTIFICATION_URLS=" + strings.Join(res.NotificationURLs, ",") + "\n")
-	}
+	b.WriteString("# ============================================================\n")
+	b.WriteString("# 森空岛每日签到（Go 版）配置文件 —— 由配置向导自动生成\n")
+	b.WriteString("# 如需修改，直接编辑本文件即可；删掉某行则使用默认值。\n")
+	b.WriteString("# ============================================================\n\n")
+
+	b.WriteString("# 【必填】森空岛凭据，多个账号用英文逗号分隔\n")
+	b.WriteString("SKLAND_TOKENS=" + strings.Join(res.Tokens, ",") + "\n\n")
+
+	b.WriteString("# 【可选】推送通知 URL，多个用英文逗号分隔。留空则只在控制台输出。\n")
+	b.WriteString("# 支持：bark:// serverchan:// lark:// telegram:// slack:// discord:// qqbot:// json://\n")
+	b.WriteString("SKLAND_NOTIFICATION_URLS=" + strings.Join(res.NotificationURLs, ",") + "\n\n")
+
+	b.WriteString("# 【可选】单个角色签到失败时的最大重试次数，默认 3\n")
+	b.WriteString("SKLAND_MAX_RETRIES=3\n\n")
+
+	b.WriteString("# 【可选】隐藏角色名（true 开启，false 关闭），默认关闭\n")
 	if res.Anonymous {
-		b.WriteString("SKLAND_ANONYMOUS=true\n")
+		b.WriteString("SKLAND_ANONYMOUS=true\n\n")
+	} else {
+		b.WriteString("SKLAND_ANONYMOUS=false\n\n")
 	}
+
+	b.WriteString("# 【可选】签到状态持久化目录，默认 .data（一般无需修改）\n")
+	b.WriteString("SKLAND_DATA_DIR=.data\n\n")
+
+	b.WriteString("# 【可选】禁用持久化（true 禁用，一般无需开启）\n")
+	b.WriteString("DISABLE_KV=false\n\n")
+
+	b.WriteString("# 【可选】自定义 DNS 服务器，逗号分隔。留空用默认公共 DNS。\n")
+	b.WriteString("# 仅当你的网络环境无法解析域名时才需要设置，例如：223.5.5.5,119.29.29.29\n")
+	b.WriteString("# SKLAND_DNS=223.5.5.5,119.29.29.29\n")
+
 	return os.WriteFile(path, []byte(b.String()), 0o600)
 }
 
