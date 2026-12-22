@@ -1,7 +1,7 @@
 name: build
 
 # 多平台编译 Go 单文件可执行程序。
-# - 每次构建：把各平台可执行二进制直接作为 artifact 上传（不预先打包 zip）。
+# - 每次构建：用 upload-artifact@v7 的 archive: false 直接上传原始可执行二进制（不压缩成 zip）。
 # - 打 tag（v*.*.*）或手动开启开关时：把二进制与大写 VERSION 文件一起发布到 Release。
 on:
   push:
@@ -66,28 +66,26 @@ jobs:
           else
             ver="dev-${GITHUB_SHA::7}"
           fi
-          go build -trimpath -ldflags "-s -w -X main.version=${ver}" -o "dist/${out}" ./cmd/skland-attendance
-          echo "已构建: dist/${out} (版本 ${ver})"
+          go build -trimpath -ldflags "-s -w -X main.version=${ver}" -o "${out}" ./cmd/skland-attendance
+          echo "已构建: ${out} (版本 ${ver})"
           echo "ver=${ver}" >> "$GITHUB_OUTPUT"
 
+      # 用 v7 的 archive: false 直接上传原始可执行文件（不压缩）。
+      # archive: false 时只能上传单个文件，artifact 名自动取文件名（name 参数被忽略）。
+      - name: Upload binary (unarchived)
+        uses: actions/upload-artifact@v7
+        with:
+          path: skland-attendance-${{ matrix.goos }}-${{ matrix.goarch }}*
+          archive: false
+          if-no-files-found: error
+
+      # 版本号写入大写 VERSION 文件（仅作为构建产物留在工作区，不单独上传 artifact，
+      # 避免 6 个并行 job 上传同名 artifact 冲突；Release 阶段会重新生成同名文件）。
       - name: Write VERSION file
         shell: bash
         run: |
-          # 版本号写入大写 VERSION 文件，随构建一起发布。
-          printf '%s\n' "${{ steps.build.outputs.ver }}" > dist/VERSION
-          echo "VERSION 文件内容: $(cat dist/VERSION)"
-
-      # 直接上传可执行二进制文件本身（不预先打包成 zip）。
-      # upload-artifact 会以 artifact 形式保存该文件，下载得到的就是二进制本体。
-      # VERSION 文件一并上传，供 Release 阶段汇总。
-      - name: Upload binary artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: skland-attendance-${{ matrix.goos }}-${{ matrix.goarch }}
-          path: |
-            dist/skland-attendance-${{ matrix.goos }}-${{ matrix.goarch }}*
-            dist/VERSION
-          if-no-files-found: error
+          printf '%s\n' "${{ steps.build.outputs.ver }}" > VERSION
+          echo "VERSION 文件内容: $(cat VERSION)"
 
   release:
     needs: build
@@ -96,10 +94,22 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Download all artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           path: dist
           merge-multiple: true
+
+      - name: Generate VERSION file
+        shell: bash
+        run: |
+          # Release 阶段重新生成大写 VERSION 文件（与构建时一致的版本号规则）。
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            ver="${GITHUB_REF_NAME}"
+          else
+            ver="dev-${GITHUB_SHA::7}"
+          fi
+          printf '%s\n' "${ver}" > dist/VERSION
+          echo "VERSION 文件内容: $(cat dist/VERSION)"
 
       - name: List release files
         shell: bash
@@ -108,7 +118,7 @@ jobs:
       - name: Create Release
         uses: softprops/action-gh-release@v2
         with:
-          # 手动触发（非 tag）时用一个带时间戳的 tag 名，避免与已有 Release 冲突。
+          # 手动触发（非 tag）时用一个带运行序号的 tag 名，避免与已有 Release 冲突。
           tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || format('build-{0}', github.run_number) }}
           name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || format('手动构建 {0}', github.run_number) }}
           # 上传全部可执行二进制 + 大写 VERSION 文件。
