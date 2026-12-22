@@ -52,8 +52,14 @@ jobs:
           ext=""
           if [ "$GOOS" = "windows" ]; then ext=".exe"; fi
           out="skland-attendance-${GOOS}-${GOARCH}${ext}"
-          go build -trimpath -ldflags "-s -w -X main.version=${GITHUB_REF_NAME}" -o "dist/${out}" ./cmd/skland-attendance
-          echo "已构建: dist/${out}"
+          # 版本号：打 tag 时用 tag 名（如 v0.4.0）；否则用 dev-<短提交>，绝不显示分支名 main。
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            ver="${GITHUB_REF_NAME}"
+          else
+            ver="dev-${GITHUB_SHA::7}"
+          fi
+          go build -trimpath -ldflags "-s -w -X main.version=${ver}" -o "dist/${out}" ./cmd/skland-attendance
+          echo "已构建: dist/${out} (版本 ${ver})"
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4

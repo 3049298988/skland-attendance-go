@@ -1,6 +1,7 @@
 package skland
 
 import (
+	"errors"
 	"fmt"
 	"time"
 )
@@ -45,10 +46,15 @@ type RunResult struct {
 }
 
 // retry 带重试地执行 fn，失败时按剩余次数重试。
+// 若 fn 返回 errAlreadyAttended（今天已签到）这类业务终态错误，则立即返回，绝不重试。
 func retry(retries int, delay time.Duration, fn func() error, onRetry func(retriesLeft int)) error {
 	err := fn()
 	if err == nil {
 		return nil
+	}
+	// 业务终态错误（如已签到）重试也不会成功，直接返回。
+	if errors.Is(err, errAlreadyAttended) {
+		return err
 	}
 	if retries > 0 {
 		if onRetry != nil {
@@ -80,6 +86,13 @@ func attendCharacter(c *Client, p BindingPlayer, maxRetries int, anonymous bool,
 		return nil
 	}, onRetry)
 	if err != nil {
+		// 「今天已签到」是正常终态，不算错误。
+		if errors.Is(err, errAlreadyAttended) {
+			return attendanceResult{
+				success: false,
+				message: fmt.Sprintf("%s 今天已经签到过了", label),
+			}
+		}
 		return attendanceResult{
 			success:  false,
 			message:  fmt.Sprintf("%s 签到过程中出现未知错误: %v", label, err),

@@ -2,10 +2,15 @@ package skland
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
 )
+
+// errAlreadyAttended 表示「今天已经签到过」这一业务终态。
+// 它不是真正的错误，调用方应把它当作「已签到」处理，且绝不能重试。
+var errAlreadyAttended = errors.New("今天已经签到过了")
 
 // parseOAuthToken 从用户粘贴的 token 中提取真正的凭据。
 // 用户可能直接粘贴 https://web-api.skland.com/account/info/hg 的 JSON，此时取 data.content。
@@ -146,6 +151,9 @@ func (c *Client) attendArknights(gameID int, uid string) (*ArknightsAttendanceDa
 		return nil, err
 	}
 	if ar.Code != 0 {
+		if isAlreadyAttended(ar.Code, ar.Message) {
+			return nil, errAlreadyAttended
+		}
 		return nil, fmt.Errorf("签到失败 (code=%d): %s", ar.Code, ar.Message)
 	}
 	var data ArknightsAttendanceData
@@ -156,6 +164,8 @@ func (c *Client) attendArknights(gameID int, uid string) (*ArknightsAttendanceDa
 }
 
 // getEndfieldStatus 查询终末地签到状态。
+// 注意：终末地接口在「今天已签到」时可能直接返回 code=10001「请勿重复签到」，
+// 此时应视为已签到（返回 errAlreadyAttended），而非真正的错误，更不能重试。
 func (c *Client) getEndfieldStatus(gameID int, roleID, serverID string) (*EndfieldAttendanceStatus, error) {
 	extra := map[string]string{
 		"content-type": "application/json",
@@ -166,6 +176,9 @@ func (c *Client) getEndfieldStatus(gameID int, roleID, serverID string) (*Endfie
 		return nil, err
 	}
 	if ar.Code != 0 {
+		if isAlreadyAttended(ar.Code, ar.Message) {
+			return nil, errAlreadyAttended
+		}
 		return nil, fmt.Errorf("获取终末地签到状态失败 (code=%d): %s", ar.Code, ar.Message)
 	}
 	var st EndfieldAttendanceStatus
@@ -188,6 +201,9 @@ func (c *Client) attendEndfield(gameID int, roleID, serverID string) (*EndfieldA
 		return nil, err
 	}
 	if ar.Code != 0 {
+		if isAlreadyAttended(ar.Code, ar.Message) {
+			return nil, errAlreadyAttended
+		}
 		return nil, fmt.Errorf("终末地签到失败 (code=%d): %s", ar.Code, ar.Message)
 	}
 	var data EndfieldAttendanceData
@@ -195,4 +211,13 @@ func (c *Client) attendEndfield(gameID int, roleID, serverID string) (*EndfieldA
 		return nil, err
 	}
 	return &data, nil
+}
+
+// isAlreadyAttended 判断响应码/文案是否表示「今天已经签到过」。
+// 森空岛不同接口对重复签到的返回不完全一致，这里统一兜底识别。
+func isAlreadyAttended(code int, message string) bool {
+	if code == 10001 { // 终末地：请勿重复签到
+		return true
+	}
+	return containsAny(message, "重复签到", "已经签到", "已签到")
 }

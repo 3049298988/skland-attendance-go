@@ -28,7 +28,8 @@ import (
 	"github.com/3049298988/skland-attendance-go/internal/wizard"
 )
 
-// version 编译时可通过 -ldflags "-X main.version=..." 注入。
+// version 编译时可通过 -ldflags "-X main.version=..." 注入真实版本号。
+// 未注入时显示 dev，绝不再出现 main 这类分支名。
 var version = "dev"
 
 func main() {

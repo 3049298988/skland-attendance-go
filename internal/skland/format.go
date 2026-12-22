@@ -63,6 +63,16 @@ func formatEndfieldAwards(awardIDs []EndfieldAwardID, infoMap map[string]Endfiel
 	return strings.Join(parts, ",")
 }
 
+// containsAny 判断 s 是否包含任意一个子串。
+func containsAny(s string, subs ...string) bool {
+	for _, sub := range subs {
+		if strings.Contains(s, sub) {
+			return true
+		}
+	}
+	return false
+}
+
 // maskNickname 隐藏昵称（保留首字符，其余用 * 代替）。
 func maskNickname(name string) string {
 	r := []rune(name)

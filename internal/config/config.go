@@ -7,6 +7,7 @@ package config
 import (
 	"bufio"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 )
@@ -28,10 +29,11 @@ type Config struct {
 }
 
 // Load 读取配置：先加载 .env 文件（不覆盖已有环境变量），再从环境变量读取。
-// envFile 为空时默认读取当前目录的 .env。
+// envFile 为空时，优先读取可执行文件所在目录的 .env（与向导保存位置一致），
+// 若不存在再回退到当前目录的 .env。
 func Load(envFile string) *Config {
 	if envFile == "" {
-		envFile = ".env"
+		envFile = defaultEnvFile()
 	}
 	loadDotEnv(envFile)
 
@@ -43,6 +45,20 @@ func Load(envFile string) *Config {
 		DataDir:          stringDefault(os.Getenv("SKLAND_DATA_DIR"), ".data"),
 		DisableKV:        os.Getenv("DISABLE_KV") != "",
 	}
+}
+
+// defaultEnvFile 返回默认的 .env 路径：优先可执行文件所在目录，其次当前目录。
+func defaultEnvFile() string {
+	if exe, err := os.Executable(); err == nil {
+		if resolved, err := filepath.EvalSymlinks(exe); err == nil {
+			exe = resolved
+		}
+		p := filepath.Join(filepath.Dir(exe), ".env")
+		if _, err := os.Stat(p); err == nil {
+			return p
+		}
+	}
+	return ".env"
 }
 
 // loadDotEnv 解析 .env 文件并写入进程环境变量（已存在的环境变量不覆盖）。

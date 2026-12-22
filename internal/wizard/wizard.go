@@ -8,6 +8,7 @@ import (
 	"bufio"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 )
 
@@ -63,10 +64,11 @@ func Run() (*Result, error) {
 	fmt.Println()
 
 	// ---- 保存 ----
-	if err := saveEnv(res); err != nil {
+	envPath := envFilePath()
+	if err := saveEnv(res, envPath); err != nil {
 		fmt.Printf("⚠️  保存配置文件失败（不影响本次运行）：%v\n", err)
 	} else {
-		fmt.Println("💾 配置已保存到 .env 文件，下次直接运行程序即可，无需重新填写。")
+		fmt.Printf("💾 配置已保存到 %s，下次直接运行程序即可，无需重新填写。\n", envPath)
 	}
 	fmt.Println()
 
@@ -83,7 +85,7 @@ func setupNotify(reader *bufio.Reader) []string {
 		fmt.Println("    3) 飞书 / Lark 群机器人")
 		fmt.Println("    4) Telegram")
 		fmt.Println("    5) 暂时不设置推送")
-		choice := prompt(reader, "请输入数字选择：")
+		choice := prompt(reader, "请输入数字选择（直接回车表示不设置推送）：")
 
 		var u string
 		switch strings.TrimSpace(choice) {
@@ -161,8 +163,20 @@ func setupTelegram(reader *bufio.Reader) string {
 	return "telegram://" + token + "@bot/" + chat
 }
 
-// saveEnv 将配置写入 .env 文件。
-func saveEnv(res *Result) error {
+// envFilePath 返回 .env 的保存路径：优先放在可执行文件所在目录，
+// 这样在 MT 管理器等环境下无论当前工作目录是什么都能被下次运行读到。
+func envFilePath() string {
+	if exe, err := os.Executable(); err == nil {
+		if resolved, err := filepath.EvalSymlinks(exe); err == nil {
+			exe = resolved
+		}
+		return filepath.Join(filepath.Dir(exe), ".env")
+	}
+	return ".env"
+}
+
+// saveEnv 将配置写入指定路径的 .env 文件。
+func saveEnv(res *Result, path string) error {
 	var b strings.Builder
 	b.WriteString("# 由配置向导自动生成\n")
 	b.WriteString("SKLAND_TOKENS=" + strings.Join(res.Tokens, ",") + "\n")
@@ -172,7 +186,7 @@ func saveEnv(res *Result) error {
 	if res.Anonymous {
 		b.WriteString("SKLAND_ANONYMOUS=true\n")
 	}
-	return os.WriteFile(".env", []byte(b.String()), 0o600)
+	return os.WriteFile(path, []byte(b.String()), 0o600)
 }
 
 // prompt 打印提示并读取一行输入。
