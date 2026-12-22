@@ -1,6 +1,8 @@
 name: build
 
-# 多平台编译 Go 单文件可执行程序，并在打 tag 时自动发布 Release。
+# 多平台编译 Go 单文件可执行程序。
+# - 每次构建：把各平台可执行二进制直接作为 artifact 上传（不预先打包 zip）。
+# - 打 tag（v*.*.*）或手动开启开关时：把二进制与大写 VERSION 文件一起发布到 Release。
 on:
   push:
     branches: [main]
@@ -8,6 +10,11 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      publish_release:
+        description: '是否发布到 Release（打 tag 推送时会自动发布，无需勾选）'
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -43,6 +50,7 @@ jobs:
           cache: true
 
       - name: Build
+        id: build
         shell: bash
         env:
           GOOS: ${{ matrix.goos }}
@@ -60,16 +68,31 @@ jobs:
           fi
           go build -trimpath -ldflags "-s -w -X main.version=${ver}" -o "dist/${out}" ./cmd/skland-attendance
           echo "已构建: dist/${out} (版本 ${ver})"
+          echo "ver=${ver}" >> "$GITHUB_OUTPUT"
 
-      - name: Upload artifact
+      - name: Write VERSION file
+        shell: bash
+        run: |
+          # 版本号写入大写 VERSION 文件，随构建一起发布。
+          printf '%s\n' "${{ steps.build.outputs.ver }}" > dist/VERSION
+          echo "VERSION 文件内容: $(cat dist/VERSION)"
+
+      # 直接上传可执行二进制文件本身（不预先打包成 zip）。
+      # upload-artifact 会以 artifact 形式保存该文件，下载得到的就是二进制本体。
+      # VERSION 文件一并上传，供 Release 阶段汇总。
+      - name: Upload binary artifact
         uses: actions/upload-artifact@v4
         with:
           name: skland-attendance-${{ matrix.goos }}-${{ matrix.goarch }}
-          path: dist/*
+          path: |
+            dist/skland-attendance-${{ matrix.goos }}-${{ matrix.goarch }}*
+            dist/VERSION
+          if-no-files-found: error
 
   release:
     needs: build
-    if: startsWith(github.ref, 'refs/tags/v')
+    # 开关：打 tag 推送时自动发布；或手动触发时勾选 publish_release。
+    if: startsWith(github.ref, 'refs/tags/v') || inputs.publish_release == true
     runs-on: ubuntu-latest
     steps:
       - name: Download all artifacts
@@ -78,8 +101,18 @@ jobs:
           path: dist
           merge-multiple: true
 
+      - name: List release files
+        shell: bash
+        run: ls -la dist
+
       - name: Create Release
         uses: softprops/action-gh-release@v2
         with:
-          files: dist/*
+          # 手动触发（非 tag）时用一个带时间戳的 tag 名，避免与已有 Release 冲突。
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || format('build-{0}', github.run_number) }}
+          name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || format('手动构建 {0}', github.run_number) }}
+          # 上传全部可执行二进制 + 大写 VERSION 文件。
+          files: |
+            dist/skland-attendance-*
+            dist/VERSION
           generate_release_notes: true
